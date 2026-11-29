@@ -1,0 +1,38 @@
+name: Mistral Chat Android release
+on:
+  push:
+    branches: [mistral-chat-android]
+    paths:
+      - 'mistral-client/**'
+      - '.github/workflows/mistral-chat-android.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build and sign release
+        working-directory: mistral-client
+        run: |
+          export APK_KEYSTORE="$RUNNER_TEMP/mistral-release.jks"
+          export APK_PASSWORD="$(openssl rand -hex 24)"
+          keytool -genkeypair -keystore "$APK_KEYSTORE" -storepass "$APK_PASSWORD" -keypass "$APK_PASSWORD" -alias release -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Mistral Chat"
+          gradle --no-daemon :app:assembleRelease
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/MistralChat-1.0.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MistralChat-APK
+          path: ${{ runner.temp }}/MistralChat-1.0.apk
+          if-no-files-found: error
