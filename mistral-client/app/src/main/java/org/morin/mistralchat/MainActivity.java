@@ -1,6 +1,15 @@
 package org.morin.mistralchat;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.ComponentName;
+import android.content.ServiceConnection;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Message;
+import android.os.Messenger;
+import android.app.AlertDialog;
 import android.database.sqlite.SQLiteDatabase;
 import android.content.ContentValues;
 import android.os.Bundle;
@@ -19,7 +28,10 @@ public class MainActivity extends Activity {
     private Spinner models;
     private TextView transcript,status;
     private ScrollView scroll;
-    private Button send,refresh,clear,research,openDoc,save;
+    private Button send,refresh,clear,research,openDoc,save,browser,runCode;
+    private final Handler codeHandler = new Handler(Looper.getMainLooper());
+    private ServiceConnection codeConnection;
+    private Runnable codeTimeout;
     private String researchContext="";
     private static final int OPEN_DOC=101,SAVE_DOC=102;
     private JSONArray history = new JSONArray();
@@ -44,7 +56,15 @@ public class MainActivity extends Activity {
         tools.addView(research,new LinearLayout.LayoutParams(0,-2,1));
         tools.addView(openDoc,new LinearLayout.LayoutParams(0,-2,1));
         tools.addView(save,new LinearLayout.LayoutParams(0,-2,1));
-        root.addView(tools);setContentView(root);
+        root.addView(tools);
+        LinearLayout more=new LinearLayout(this);
+        browser=new Button(this);browser.setText("דפדפן");
+        runCode=new Button(this);runCode.setText("הרצת JavaScript");
+        more.addView(browser,new LinearLayout.LayoutParams(0,-2,1));
+        more.addView(runCode,new LinearLayout.LayoutParams(0,-2,1));
+        root.addView(more);setContentView(root);
+        browser.setOnClickListener(v->openBrowser());
+        runCode.setOnClickListener(v->showCodeDialog());
         research.setOnClickListener(v->searchResearch());
         openDoc.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("text/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,OPEN_DOC);});
         save.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"mistral-research.json");startActivityForResult(i,SAVE_DOC);});
@@ -63,7 +83,7 @@ public class MainActivity extends Activity {
             return response;
         }finally{c.disconnect();}
     }
-    private void busy(boolean on){refresh.setEnabled(!on);clear.setEnabled(!on);models.setEnabled(!on);research.setEnabled(!on);openDoc.setEnabled(!on);save.setEnabled(!on);send.setEnabled(!on&&models.getCount()>0);}
+    private void busy(boolean on){refresh.setEnabled(!on);clear.setEnabled(!on);models.setEnabled(!on);research.setEnabled(!on);openDoc.setEnabled(!on);save.setEnabled(!on);browser.setEnabled(!on);runCode.setEnabled(!on);send.setEnabled(!on&&models.getCount()>0);}
     private void loadModels(){String token=key.getText().toString().trim();busy(true);status.setText("טוען מודלים...");
         worker.execute(()->{try{
             JSONArray arr=new JSONObject(request("models",token,null)).getJSONArray("data");
@@ -143,5 +163,59 @@ public class MainActivity extends Activity {
             }catch(Exception ex){runOnUiThread(()->{status.setText("שגיאה: "+ex.getMessage());busy(false);});}});
         }
     }
-    @Override protected void onDestroy(){worker.shutdownNow();super.onDestroy();}
+
+    private void openBrowser(){
+        String value=prompt.getText().toString().trim();
+        if(value.isEmpty()){status.setText("כתוב נושא חיפוש או כתובת HTTPS בשדה ההודעה");return;}
+        try{
+            Uri uri;
+            if(value.startsWith("https://")){
+                uri=Uri.parse(value);
+                if(uri.getHost()==null||uri.getUserInfo()!=null)throw new IllegalArgumentException("Invalid HTTPS URL");
+            }else{
+                uri=Uri.parse("https://www.google.com/search").buildUpon().appendQueryParameter("q",value).build();
+            }
+            startActivity(new Intent(Intent.ACTION_VIEW,uri));
+        }catch(Exception e){status.setText("לא ניתן לפתוח דפדפן: "+e.getMessage());}
+    }
+    private void showCodeDialog(){
+        EditText input=new EditText(this);input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setMinLines(4);input.setText("var nums = [1, 2, 3, 4];\nnums.reduce(function(a,b){return a+b;},0)/nums.length;");
+        new AlertDialog.Builder(this).setTitle("הרצת JavaScript מקומית")
+            .setMessage("חישוב מקומי בלבד. ללא גישה לרשת, למפתח API או לקבצים. יש לבדוק קוד לפני הפעלה.")
+            .setView(input).setNegativeButton("ביטול",null)
+            .setPositiveButton("הרץ",(dialog,which)->executeLocalCode(input.getText().toString())).show();
+    }
+    private void finishCode(String result){
+        if(codeTimeout!=null){codeHandler.removeCallbacks(codeTimeout);codeTimeout=null;}
+        if(codeConnection!=null){
+            ServiceConnection old=codeConnection;codeConnection=null;
+            try{unbindService(old);}catch(IllegalArgumentException ignored){}
+        }
+        if(result!=null){append("JavaScript (local):\n"+result);status.setText("החישוב הסתיים");busy(false);}
+    }
+    private void executeLocalCode(String code){
+        if(code.length()>8192){status.setText("הקוד ארוך מדי");return;}
+        busy(true);status.setText("מריץ חישוב מקומי...");
+        final Messenger replies=new Messenger(new Handler(Looper.getMainLooper(),msg->{
+            if(msg.what==2&&codeConnection!=null)finishCode(msg.getData().getString("result",""));
+            return true;
+        }));
+        codeConnection=new ServiceConnection(){
+            @Override public void onServiceConnected(ComponentName name,IBinder binder){
+                if(codeConnection!=this)return;
+                try{
+                    Message request=Message.obtain(null,1);Bundle data=new Bundle();data.putString("code",code);request.setData(data);request.replyTo=replies;
+                    new Messenger(binder).send(request);
+                }catch(Exception e){finishCode("Error: "+e.getMessage());}
+            }
+            @Override public void onServiceDisconnected(ComponentName name){if(codeConnection==this)finishCode("Execution process disconnected");}
+        };
+        codeTimeout=()->finishCode("Execution timed out");
+        codeHandler.postDelayed(codeTimeout,5000);
+        try{
+            if(!bindService(new Intent(this,LocalCodeService.class),codeConnection,BIND_AUTO_CREATE))finishCode("Cannot start execution process");
+        }catch(Exception e){finishCode("Error: "+e.getMessage());}
+    }
+    @Override protected void onDestroy(){finishCode(null);worker.shutdownNow();super.onDestroy();}
 }
