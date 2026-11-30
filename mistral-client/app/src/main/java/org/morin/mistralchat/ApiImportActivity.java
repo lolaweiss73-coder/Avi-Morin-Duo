@@ -149,7 +149,7 @@ public class ApiImportActivity extends Activity {
                     long added=0;
                     db.beginTransaction();
                     try{for(int i=0;i<array.length();i++){
-                        ContentValues record=new ContentValues();record.put("job",job);record.put("payload",JSONObject.valueToString(array.get(i)));
+                        ContentValues record=new ContentValues();record.put("job",job);String encoded=new JSONArray().put(array.get(i)).toString();record.put("payload",encoded.substring(1,encoded.length()-1));
                         if(db.insertWithOnConflict("records",null,record,SQLiteDatabase.CONFLICT_IGNORE)!=-1)added++;
                     }db.setTransactionSuccessful();}finally{db.endTransaction();}
                     count+=added;pages++;
