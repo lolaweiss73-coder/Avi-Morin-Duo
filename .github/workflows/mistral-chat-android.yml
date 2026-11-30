@@ -41,18 +41,21 @@ jobs:
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/mistral-chat-android'
         working-directory: mistral-client
         env:
-          APK_KEYSTORE_BASE64: ${{ secrets.MISTRAL_ANDROID_KEYSTORE_BASE64 }}
-          APK_PASSWORD: ${{ secrets.MISTRAL_ANDROID_KEYSTORE_PASSWORD }}
+          SIGNING_BACKUP_PASSPHRASE: ${{ secrets.MISTRAL_SIGNING_BACKUP_PASSPHRASE }}
         run: |
-          if [[ -z "$APK_KEYSTORE_BASE64" || -z "$APK_PASSWORD" ]]; then
-            echo "::error::Configure the persistent Android signing secrets before building a release."
+          if [[ -z "$SIGNING_BACKUP_PASSPHRASE" ]]; then
+            echo "::error::Configure MISTRAL_SIGNING_BACKUP_PASSPHRASE before building a release."
             exit 1
           fi
           umask 077
-          export APK_KEYSTORE="$(mktemp "$RUNNER_TEMP/mistral-release.XXXXXX")"
-          trap 'rm -f "$APK_KEYSTORE"' EXIT
-          printf '%s' "$APK_KEYSTORE_BASE64" | base64 --decode > "$APK_KEYSTORE"
-          unset APK_KEYSTORE_BASE64
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/mistral-signing.XXXXXX")"
+          trap 'rm -rf "$signing_dir"' EXIT
+          node signing/signing-backup.mjs decrypt signing/release-key.enc.json "$signing_dir/recovered.zip"
+          unset SIGNING_BACKUP_PASSPHRASE
+          unzip -q "$signing_dir/recovered.zip" -d "$signing_dir"
+          export APK_KEYSTORE="$signing_dir/release.jks"
+          export APK_PASSWORD="$(cat "$signing_dir/keystore-password.txt")"
+          echo "::add-mask::$APK_PASSWORD"
           gradle --no-daemon :app:assembleRelease
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/mistral-signature.txt"
           grep -Fx 'Signer #1 certificate SHA-256 digest: 775711cc3914f1392a36633b6eec2335643625debdd2001ee5fb5905335fbd4a' "$RUNNER_TEMP/mistral-signature.txt"
