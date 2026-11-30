@@ -125,16 +125,16 @@ public class ApiImportActivity extends Activity {
     private void runImport(String template,String method,String body,String rows,String next,String hn,String hv,long page,long delta,int limit){
         cancelled=false;busy(true);status.setText("מתחיל...");
         worker.execute(()->{
-            long job=-1,totalBytes=0,count=0;int pages=0;String finalState="complete",detail="";
+            long currentPage=page,job=-1,totalBytes=0,count=0;int pages=0;String finalState="complete",detail="";
             try(SQLiteDatabase db=database()){
-                URL first=validate(expand(template,page));String approved=origin(first);
+                URL first=validate(expand(template,currentPage));String approved=origin(first);
                 ContentValues init=new ContentValues();init.put("origin",approved);init.put("state","running");init.put("created",System.currentTimeMillis());job=db.insertOrThrow("imports",null,init);
                 URL current=first;Set<String> seen=new HashSet<>();
                 boolean templated=template.contains("{page}")||template.contains("{offset}")||body.contains("{page}")||body.contains("{offset}");
                 while(!cancelled&&pages<limit){
                     URL url=validate(current.toExternalForm());
                     if(!origin(url).equals(approved))throw new IOException("Next page outside approved origin");
-                    String requestBody=expand(body,page);
+                    String requestBody=expand(body,currentPage);
                     if(!seen.add(url.toExternalForm()+"\n"+requestBody))throw new IOException("Repeated page");
                     String raw=read(url,method,requestBody,hn,hv);
                     totalBytes+=raw.getBytes(StandardCharsets.UTF_8).length;
@@ -160,9 +160,9 @@ public class ApiImportActivity extends Activity {
                     if(link instanceof String&&!((String)link).trim().isEmpty()){
                         current=new URL(url,(String)link);
                         if(!origin(current).equals(approved))throw new IOException("Next link outside approved origin");
-                        page+=delta;
+                        currentPage+=delta;
                     }else if(!next.isEmpty()||!templated)break;
-                    else{page+=delta;current=new URL(expand(template,page));}
+                    else{currentPage+=delta;current=new URL(expand(template,currentPage));}
                     if(pages>=limit){finalState="limit";detail="הגעת למגבלת דפים";break;}
                     Thread.sleep(350);
                 }
