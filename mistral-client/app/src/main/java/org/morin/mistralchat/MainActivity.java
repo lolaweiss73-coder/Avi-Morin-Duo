@@ -64,6 +64,7 @@ public class MainActivity extends Activity {
         more.addView(runCode,new LinearLayout.LayoutParams(0,-2,1));
         root.addView(more);
         agent=new Button(this);agent.setText("מחקר אוטומטי במקורות פתוחים");root.addView(agent);
+        Button importer=new Button(this);importer.setText("ייבוא API כללי");root.addView(importer);importer.setOnClickListener(v->startActivity(new Intent(this,ApiImportActivity.class)));
         agent.setOnClickListener(v->confirmAgent());
         setContentView(root);
         browser.setOnClickListener(v->openBrowser());
