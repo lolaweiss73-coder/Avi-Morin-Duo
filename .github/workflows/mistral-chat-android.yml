@@ -5,11 +5,17 @@ on:
     paths:
       - 'mistral-client/**'
       - '.github/workflows/mistral-chat-android.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'mistral-client/**'
+      - '.github/workflows/mistral-chat-android.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
+    if: github.event_name != 'pull_request' || github.head_ref == 'mistral-chat-android'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
