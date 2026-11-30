@@ -15,7 +15,7 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public class ApiImportActivity extends Activity {
-    private EditText endpoint, rowsPath, nextPath, startPage, step, maxPages, headerName, headerValue, method, body;
+    private EditText endpoint, rowsPath, nextPath, startPage, step, maxPages, headerName, headerValue, method, body, format;
     private TextView status;
     private Button start,stop,export;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -31,12 +31,13 @@ public class ApiImportActivity extends Activity {
         ScrollView scroll=new ScrollView(this);
         LinearLayout root=new LinearLayout(this);root.setOrientation(1);root.setPadding(18,18,18,18);scroll.addView(root);setContentView(scroll);
         TextView title=new TextView(this);title.setText("ייבוא REST API");title.setTextSize(24);root.addView(title);
-        TextView help=new TextView(this);help.setText("הזן כתובת API מורשית לפי התיעוד. ייבוא אוטומטי של דפים ושמירה מקומית. מפתח המקור נשאר במכשיר ואינו נשלח למודל. תמיכה ב-JSON וב-GET או POST לקריאה בלבד. הכתובת חייבת להיות HTTPS.");root.addView(help);
-        endpoint=field(root,"כתובת HTTPS; אפשר להשתמש ב-{page} או {offset}","");
+        TextView help=new TextView(this);help.setText("הזן כתובת API מורשית לפי התיעוד. ייבוא אוטומטי של דפים ושמירה מקומית. מפתח המקור נשאר במכשיר ואינו נשלח למודל. תמיכה ב-JSON, CSV, XML ו-RSS וב-GET או POST לקריאה בלבד. הכתובת חייבת להיות HTTPS.");root.addView(help);
+        endpoint=field(root,"כתובת HTTPS; אפשר להשתמש ב-{page} או {offset}",getIntent().getStringExtra("endpoint"));
+        format=field(root,"פורמט: JSON / CSV / XML / RSS",getIntent().getStringExtra("format") == null ? "JSON" : getIntent().getStringExtra("format"));
         method=field(root,"HTTP method (GET / POST)","GET");
         body=field(root,"גוף JSON אופציונלי ל-POST; אפשר {page} או {offset}","");
-        rowsPath=field(root,"נתיב מערך הרשומות, למשל data.items; ריק = שורש","");
-        nextPath=field(root,"נתיב JSON לקישור הדף הבא, למשל links.next; אופציונלי","");
+        rowsPath=field(root,"נתיב JSON או שם תגית XML (ברירת מחדל: item או record)",getIntent().getStringExtra("rows"));
+        nextPath=field(root,"נתיב JSON לקישור הדף הבא, למשל links.next; אופציונלי",getIntent().getStringExtra("next"));
         startPage=field(root,"מספר דף או offset התחלתי","1");
         step=field(root,"תוספת בכל דף (1 לדף, גודל דף ל-offset)","1");
         maxPages=field(root,"מקסימום דפים (1–1000)","100");
@@ -64,7 +65,7 @@ public class ApiImportActivity extends Activity {
         return db;
     }
     private static String expand(String value,long p){return value.replace("{page}",Long.toString(p)).replace("{offset}",Long.toString(p));}
-    private static URL validate(String value)throws Exception{
+    static URL validate(String value)throws Exception{
         URL url=new URL(value);
         if(!url.getProtocol().equals("https")||url.getUserInfo()!=null||url.getHost().isEmpty()||url.getRef()!=null)throw new IOException("HTTPS URL required");
         int port=url.getPort();if(port!=-1&&port!=443)throw new IOException("Only HTTPS port 443 supported");
@@ -89,10 +90,10 @@ public class ApiImportActivity extends Activity {
             if(o==null||o==JSONObject.NULL)return null;
         }return o;
     }
-    private String read(URL url,String method,String body,String name,String value)throws Exception{
+    private String read(URL url,String method,String body,String name,String value,String kind)throws Exception{
         HttpURLConnection c=(HttpURLConnection)url.openConnection();active=c;
         c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(30000);
-        c.setRequestMethod(method);c.setRequestProperty("Accept","application/json");c.setRequestProperty("User-Agent","MistralResearch/1.4");
+        c.setRequestMethod(method);c.setRequestProperty("Accept", kind.equals("CSV") ? "text/csv" : kind.equals("JSON") ? "application/json" : "application/xml, application/rss+xml, text/xml");c.setRequestProperty("User-Agent","MistralResearch/1.5");
         if(!name.isEmpty())c.setRequestProperty(name,value);
         try{
             if(method.equals("POST")){c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");try(OutputStream out=c.getOutputStream()){out.write(body.getBytes(StandardCharsets.UTF_8));}}
@@ -108,8 +109,10 @@ public class ApiImportActivity extends Activity {
     }
     private void begin(){
         final String u=val(endpoint),m=val(method).toUpperCase(Locale.ROOT),payload=val(body),rp=val(rowsPath),np=val(nextPath),hn=val(headerName),hv=val(headerValue);
+        final String kind=val(format).toUpperCase(Locale.ROOT);
         final long p,delta;final int limit;
         try{
+            if (!Arrays.asList("JSON","CSV","XML","RSS").contains(kind) || (!kind.equals("JSON") && !np.isEmpty())) throw new IllegalArgumentException();
             p=Long.parseLong(val(startPage));delta=Long.parseLong(val(step));limit=Integer.parseInt(val(maxPages));
             if(p<0||p>1000000000L||delta<1||delta>1000000||limit<1||limit>1000||!u.startsWith("https://"))throw new IllegalArgumentException();
             if(!m.equals("GET")&&!m.equals("POST"))throw new IllegalArgumentException();
@@ -119,10 +122,10 @@ public class ApiImportActivity extends Activity {
         }catch(Exception e){status.setText("הגדרות לא תקינות. בדוק כתובת, אימות ומספרי דפים.");return;}
         new android.app.AlertDialog.Builder(this).setTitle("אישור ייבוא")
             .setMessage("הייבוא יפנה לכתובת שהזנת, עד "+limit+" דפים. עליך לוודא הרשאה ושימוש לקריאה בלבד. נשמרים עד 128 MiB בכל משימה.")
-            .setNegativeButton("ביטול",null).setPositiveButton("ייבא",(d,w)->runImport(u,m,payload,rp,np,hn,hv,p,delta,limit)).show();
+            .setNegativeButton("ביטול",null).setPositiveButton("ייבא",(d,w)->runImport(u,m,payload,rp,np,hn,hv,p,delta,limit,kind)).show();
     }
     private void busy(boolean b){running=b;start.setEnabled(!b);stop.setEnabled(b);export.setEnabled(!b);}
-    private void runImport(String template,String method,String body,String rows,String next,String hn,String hv,long page,long delta,int limit){
+    private void runImport(String template,String method,String body,String rows,String next,String hn,String hv,long page,long delta,int limit,String kind){
         cancelled=false;busy(true);status.setText("מתחיל...");
         worker.execute(()->{
             long currentPage=page,job=-1,totalBytes=0,count=0;int pages=0;String finalState="complete",detail="";
@@ -136,15 +139,24 @@ public class ApiImportActivity extends Activity {
                     if(!origin(url).equals(approved))throw new IOException("Next page outside approved origin");
                     String requestBody=expand(body,currentPage);
                     if(!seen.add(url.toExternalForm()+"\n"+requestBody))throw new IOException("Repeated page");
-                    String raw=read(url,method,requestBody,hn,hv);
+                    String raw=read(url,method,requestBody,hn,hv,kind);
                     totalBytes+=raw.getBytes(StandardCharsets.UTF_8).length;
                     if(totalBytes>MAX_TOTAL)throw new IOException("128 MiB limit reached");
-                    Object root=new JSONTokener(raw).nextValue(),found=at(root,rows);
-                    if(found==null)throw new IOException("Records path missing");
+                    Object root = null;
                     JSONArray array;
-                    if(found instanceof JSONArray)array=(JSONArray)found;
-                    else if(found instanceof JSONObject)array=new JSONArray().put(found);
-                    else throw new IOException("Expected JSON object or array");
+                    switch (kind) {
+                        case "CSV": array = TabularRecords.csv(raw); break;
+                        case "XML":
+                        case "RSS":
+                            array = TabularRecords.xml(raw, rows.isEmpty() ? (kind.equals("RSS") ? "item" : "record") : rows);
+                            break;
+                        default:
+                            root = new JSONTokener(raw).nextValue();
+                            Object found = at(root, rows);
+                            if (found instanceof JSONArray) array = (JSONArray) found;
+                            else if (found instanceof JSONObject) array = new JSONArray().put(found);
+                            else throw new IOException("Expected JSON object or array at the records path");
+                    }
                     if(array.length()==0)break;
                     long added=0;
                     db.beginTransaction();

@@ -41,9 +41,9 @@ jobs:
           keytool -genkeypair -keystore "$APK_KEYSTORE" -storepass "$APK_PASSWORD" -keypass "$APK_PASSWORD" -alias release -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Mistral Chat"
           gradle --no-daemon :app:assembleRelease
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/MistralResearch-1.4.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/MistralResearch-1.5.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: MistralResearch-APK
-          path: ${{ runner.temp }}/MistralResearch-1.4.apk
+          path: ${{ runner.temp }}/MistralResearch-1.5.apk
           if-no-files-found: error
